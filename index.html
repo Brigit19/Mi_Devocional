@@ -508,9 +508,9 @@ function fmtDateShort(dateStr){
   const meses=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
   return `${d} ${meses[m-1]}`;
 }
-function toast(msg){
+function toast(msg, ms=2200){
   const t=document.createElement('div'); t.className='toast'; t.textContent=msg;
-  document.body.appendChild(t); setTimeout(()=>t.remove(), 2200);
+  document.body.appendChild(t); setTimeout(()=>t.remove(), ms); return t;
 }
 function daysInMonth(y,m){ return new Date(y,m,0).getDate(); }
 function monthKey(dateStr){ return dateStr.slice(0,7); }
@@ -593,7 +593,7 @@ async function init(){
 }
 
 /* ================= VERSION CHECK / AUTO-UPDATE BANNER ================= */
-const APP_VERSION = "2026-09-03-reporte-ARREGLADO-LOCAL-DATES";
+const APP_VERSION = "2026-12-29-reporte-corregido";
 let updateBannerShown = false;
 async function checkForUpdate(){
   try{
@@ -1579,47 +1579,50 @@ function showMonthSelector(){
 }
 
 async function downloadReport(start,end,name){
-  toast('⏳ Generando reporte...');
+  // Usa la lista real de señoritas (State.names), no DEFAULT_NAMES
+  const people = State.names.slice();
   const dates=[];
-  
-  // GENERAR FECHAS EN FORMATO LOCAL (no UTC)
-  for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1)){
-    const year=d.getFullYear();
-    const month=String(d.getMonth()+1).padStart(2,'0');
-    const day=String(d.getDate()).padStart(2,'0');
-    const dateStr=year+'-'+month+'-'+day;
-    dates.push(dateStr);
+  let d=new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const last=new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  while(d<=last){
+    dates.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
+    d=new Date(d.getFullYear(), d.getMonth(), d.getDate()+1);
   }
-  
-  // Encabezado: Señorita + fechas 
-  let csv='Señorita,'+dates.map(d=>{
-    const dy=d.split('-')[2].replace(/^0/,'');
-    const mo=d.split('-')[1];
-    return dy+(mo==='08'?' ago':mo==='09'?' sep':mo==='10'?' oct':mo==='11'?' nov':' dic');
-  }).join(',')+'\n';
-  
-  // Filas: cada señorita con datos de cada fecha
-  for(const p of DEFAULT_NAMES){
-    const pid=p.id;
-    let fila='"'+p.nombre+'"';
-    
-    for(const dt of dates){
-      const reg=await sGet('registro:'+dt+':'+pid);
-      const valor=reg&&reg.fotos&&reg.fotos.length>0?'✓':'✗';
-      fila+=','+valor;
+  const meses=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  const prog=toast('⏳ Generando '+name+'... 0 de '+dates.length+' días', 120000);
+  try{
+    // filas[j][i] = estado de la señorita j en el día i
+    const filas = people.map(()=>[]);
+    for(let i=0;i<dates.length;i++){
+      const dt=dates[i];
+      // Una consulta por día para todas las señoritas en paralelo
+      const regs = await Promise.all(people.map(p=>sGet('registro:'+dt+':'+p.id)));
+      regs.forEach((reg,j)=>{
+        filas[j][i] = (reg && reg.fotos && reg.fotos.length>0) ? '✓' : '✗';
+      });
+      prog.textContent='⏳ Generando '+name+'... '+(i+1)+' de '+dates.length+' días';
     }
-    csv+=fila+'\n';
+    const encabezado='Señorita,'+dates.map(dt=>{
+      const parts=dt.split('-');
+      return parseInt(parts[2],10)+' '+meses[parseInt(parts[1],10)-1];
+    }).join(',');
+    const lineas=people.map((p,j)=>'"'+p.nombre.replace(/"/g,'""')+'",'+filas[j].join(','));
+    // BOM al inicio para que Excel muestre bien las tildes y la ñ
+    const csv='\uFEFF'+encabezado+'\n'+lineas.join('\n')+'\n';
+    const b=new Blob([csv],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(b);
+    const nombreArchivo='Reporte_'+name.replace(/ /g,'_')+'.csv';
+    const l=document.createElement('a');
+    l.href=url; l.download=nombreArchivo;
+    document.body.appendChild(l); l.click();
+    setTimeout(()=>{ l.remove(); URL.revokeObjectURL(url); }, 60000);
+    prog.textContent='✅ Reporte listo: '+nombreArchivo+' ('+people.length+' señoritas, '+dates.length+' días)';
+    setTimeout(()=>prog.remove(), 8000);
+  }catch(e){
+    console.error('ERROR EN REPORTE:',e);
+    prog.textContent='❌ Error al generar reporte: '+e.message;
+    setTimeout(()=>prog.remove(), 10000);
   }
-  
-  const b=new Blob([csv],{type:'text/csv;charset=utf-8'});
-  const l=document.createElement('a');
-  l.href=URL.createObjectURL(b);
-  l.download='Reporte_'+name.replace(' ','_')+'.csv';
-  l.style.visibility='hidden';
-  document.body.appendChild(l);
-  l.click();
-  document.body.removeChild(l);
-  toast('✅ Reporte descargado');
 }
 
 init();
